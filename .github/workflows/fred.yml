@@ -1,0 +1,40 @@
+name: macro-fred
+# 宏观补充数据（核心 PCE、初请失业金、欧元区 HICP 等）：从 FRED 拉取，追加提交到 data 分支的 fred.json
+on:
+  schedule:
+    - cron: '8 9,10 * * 1-5'   # 北京时间 17:08、18:08：欧元区 HICP（布鲁塞尔 11:00，夏令时与冬令时各一次）
+    - cron: '38 12,13 * * 1-5' # 北京时间 20:38、21:38：美国初请 / PCE（美东 8:30，夏令时与冬令时各一次）
+    - cron: '0 14 * * *'   # 北京时间 22:00：上一次没取到时补抓
+    - cron: '0 22 * * *'   # 北京时间 06:00：补漏
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-data        # 与每日数据任务串行，避免同时推送 data 分支
+  cancel-in-progress: false
+
+jobs:
+  fred:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: 取出 data 分支
+        run: |
+          git fetch --depth 1 origin data
+          git worktree add out FETCH_HEAD
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: 拉取 FRED 序列
+        run: node pipeline/fred.mjs out
+      - name: 推送 data 分支
+        run: |
+          cd out
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add fred.json
+          if git diff --cached --quiet; then echo "无变化"; exit 0; fi
+          git commit -q -m "fred $(date -u +%FT%TZ)"
+          git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:data

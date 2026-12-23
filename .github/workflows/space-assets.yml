@@ -1,0 +1,27 @@
+name: space-assets
+# 手动运行：下载卫星层航天器图片 / 机构 logo、大宗商品与外汇实物照片，产物供人工审核
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: '只取某组：crafts / orgs / goods（留空取全部）'
+        required: false
+        default: ''
+      keys:
+        description: '只取部分条目，逗号分隔（如 gold,c-iss,o-nasa）'
+        required: false
+        default: ''
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: node pipeline/space-assets.mjs assets "${{ inputs.only }}"
+        env:
+          ONLY_KEYS: ${{ inputs.keys }}
+      - uses: actions/upload-artifact@v4
+        with: { name: space-assets, path: assets }

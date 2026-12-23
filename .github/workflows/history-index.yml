@@ -1,0 +1,34 @@
+name: history-index
+# 补全 A 股指数自基日以来的日线，以单个提交覆盖 history-index 分支。只手动运行
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: history-index
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: 抓取日线
+        run: python pipeline/history_index.py bars out
+      - name: 核对
+        run: python pipeline/history_index.py check out
+      - name: 推送 history-index 分支
+        run: |
+          cd out
+          git init -q -b history-index
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config core.compression 0
+          git add -A
+          git commit -q -m "history-index $(jq -r .end index.json)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" history-index

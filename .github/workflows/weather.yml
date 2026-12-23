@@ -1,0 +1,33 @@
+name: weather
+on:
+  schedule:
+    - cron: '23 */3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: weather-snapshot
+  cancel-in-progress: false
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: pipeline/weather.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy pillow eccodes geonamescache
+      - name: 生成 GFS 天气快照
+        run: python pipeline/weather.py "$RUNNER_TEMP/weather.json"
+      - name: 发布独立天气快照
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          blob=$(git hash-object -w "$RUNNER_TEMP/weather.json")
+          tree=$(printf '100644 blob %s\tweather.json\n' "$blob" | git mktree)
+          snapshot=$(git commit-tree "$tree" -m "Weather $(date -u +%FT%TZ)")
+          git push origin "+$snapshot:refs/heads/weather"

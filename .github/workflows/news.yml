@@ -1,0 +1,39 @@
+name: news
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency:
+  group: news-snapshot
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            pipeline/news.py
+          sparse-checkout-cone-mode: false
+      - name: 抓取新闻并更新独立快照
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin news >/dev/null; then
+            git fetch --depth=1 origin refs/heads/news
+            git show FETCH_HEAD:news.json > "$RUNNER_TEMP/news.json"
+            cp "$RUNNER_TEMP/news.json" "$RUNNER_TEMP/previous.json"
+          fi
+          python3 pipeline/news.py "$RUNNER_TEMP/news.json"
+          if cmp -s "$RUNNER_TEMP/previous.json" "$RUNNER_TEMP/news.json"; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          blob=$(git hash-object -w "$RUNNER_TEMP/news.json")
+          tree=$(printf '100644 blob %s\tnews.json\n' "$blob" | git mktree)
+          snapshot=$(git commit-tree "$tree" -m "News $(date -u +%FT%TZ)")
+          git push origin "+$snapshot:refs/heads/news"

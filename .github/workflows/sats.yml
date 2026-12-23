@@ -1,0 +1,39 @@
+name: sats
+# 地球卫星层：空间站、哈勃、对地观测、导航、静止轨道卫星及星链 / OneWeb / 千帆抽样的轨道根数（sats.json），以及近期火箭发射（launches.json），写入 data 分支
+on:
+  schedule:
+    - cron: '17 */8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-data        # 与其他数据任务串行，避免同时推送 data 分支
+  cancel-in-progress: false
+
+jobs:
+  sats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 取出 data 分支
+        run: |
+          git fetch --depth 1 origin data
+          git worktree add out FETCH_HEAD
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: 拉取轨道根数
+        run: node pipeline/sats.mjs out
+      - name: 拉取近期火箭发射
+        run: node pipeline/launches.mjs out
+      - name: 推送 data 分支
+        run: |
+          cd out
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sats.json launches.json
+          if git diff --cached --quiet; then echo "无变化"; exit 0; fi
+          git commit -q -m "sats $(date -u +%FT%TZ)"
+          git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:data

@@ -1,0 +1,100 @@
+name: daily-data
+# 每个交易日收盘后抓取全市场数据、运行变盘扫描，并以单个提交覆盖推送到 data 分支
+on:
+  schedule:
+    - cron: '40 8 * * 1-5'   # 北京时间 16:40：行情、板块、扫描
+    - cron: '30 13 * * 1-5'  # 北京时间 21:30：补抓上交所当日 ETF 份额
+    - cron: '30 23 * * 0-4'  # 北京时间（周一至周五）7:30：只更新外盘（美股隔夜收盘后、A 股开盘前）
+  workflow_dispatch:
+    inputs:
+      overseas_only:
+        description: 只更新外盘（盘中手动运行时勾选，避免写入未收盘的 A 股数据）
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # 只读检出外部脚本，不随数据发布
+      - name: 检出外部脚本
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPOSITORY }}
+          ssh-key: ${{ secrets.APP_DEPLOY_KEY }}
+          persist-credentials: false
+          path: app
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /pipeline/
+            /src/
+            /public/*.js
+
+      - name: 取出上次的 data 分支（增量更新）
+        run: |
+          if git ls-remote --exit-code --heads origin data >/dev/null; then
+            git fetch --depth 1 origin data
+            git worktree add out FETCH_HEAD
+          else
+            mkdir -p out
+          fi
+
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+
+      - name: 安装备用数据源
+        if: github.event.schedule != '30 23 * * 0-4' && !inputs.overseas_only
+        run: pip install baostock pypinyin
+
+      - name: 抓取数据
+        if: github.event.schedule != '30 23 * * 0-4' && !inputs.overseas_only
+        run: python pipeline/update.py out
+        env:
+          BUDGET: '1800'   # 逐只回补的时间预算（秒），未完成的留到下次运行
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: ETF 专区行情与份额
+        if: github.event.schedule != '30 23 * * 0-4' && !inputs.overseas_only
+        continue-on-error: true
+        run: node app/pipeline/etf-market.mjs out
+
+      - name: 全市场变盘扫描
+        if: github.event.schedule != '30 23 * * 0-4' && !inputs.overseas_only
+        run: node app/pipeline/scan.mjs out
+
+      - name: 外盘指数历史行情
+        continue-on-error: true
+        run: python pipeline/index_history.py out/index-history.json
+
+      - name: 外盘行情与产业链联动检验
+        continue-on-error: true
+        run: node app/pipeline/overseas.mjs out
+
+      - name: 公司资料（A 股一句话简介 + 官网）
+        if: github.event.schedule != '30 23 * * 0-4' && !inputs.overseas_only
+        continue-on-error: true
+        run: node app/pipeline/company.mjs out
+
+      - name: 推送 data 分支
+        run: |
+          cd out
+          rm -rf .git 2>/dev/null || true
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "data $(jq -r .date meta.json) ($(jq -r .generatedAt meta.json))"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data

@@ -1,0 +1,79 @@
+name: history
+# 补全 A 股各股上市以来的日线、分红与股本变动，以单个提交覆盖 history 分支。
+# 全量约 400 MB，只手动运行；分片失败时用 Re-run failed jobs 续跑
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 每个分片只处理前 N 只（试跑，不发布）；0 为全量
+        default: '0'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: history
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: 股票清单、交易日历与公司行为
+        run: python pipeline/history.py plan plan
+      - uses: actions/upload-artifact@v4
+        with: { name: plan, path: plan, retention-days: 3, overwrite: true }
+
+  bars:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/download-artifact@v4
+        with: { name: plan, path: plan }
+      - name: 抓取日线
+        run: python pipeline/history.py bars plan/plan.json.gz out ${{ matrix.shard }} 6
+        env:
+          LIMIT: ${{ inputs.limit }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bars-${{ matrix.shard }}
+          path: out
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
+
+  publish:
+    needs: bars
+    if: inputs.limit == '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: plan, path: plan }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'bars-*', path: out, merge-multiple: true }
+      - name: 核对
+        run: python3 pipeline/history.py check plan/plan.json.gz out
+      - name: 推送 history 分支
+        run: |
+          cd out
+          git init -q -b history
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config core.compression 0
+          git add -A
+          git commit -q -m "history $(jq -r .end index.json)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" history

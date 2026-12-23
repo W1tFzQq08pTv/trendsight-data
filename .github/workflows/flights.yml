@@ -1,0 +1,28 @@
+name: flights
+# 全球航班快照。按需启动，取数后直接推送到指定接口，不产生数据分支
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flights
+  cancel-in-progress: false
+
+jobs:
+  flights:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: pipeline }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: 取数并推送
+        run: node pipeline/flights.mjs
+        env:
+          OPENSKY_ID: ${{ secrets.OPENSKY_ID }}
+          OPENSKY_SECRET: ${{ secrets.OPENSKY_SECRET }}
+          FLIGHTS_URL: ${{ secrets.FLIGHTS_URL }}
+          FLIGHTS_KEY: ${{ secrets.FLIGHTS_KEY }}

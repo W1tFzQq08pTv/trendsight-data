@@ -1,0 +1,42 @@
+name: sovereign-bonds
+on:
+  schedule:
+    - cron: '23 1,11,18 * * 1-5'
+    - cron: '23 1 * * 6'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: daily-data
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: data
+          path: out
+          sparse-checkout: bonds
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install openpyxl==3.1.5
+          if [[ "${{ github.event_name }}" == schedule && "${{ github.event.schedule }}" != "23 1 * * 6" ]]; then export BOND_FAST=1; fi
+          python pipeline/bonds.py out/bonds
+      # 中国国债逐券、货币市场、政策利率与机构观点。来源各自失败时保留上次数据，不阻断全球曲线发布。
+      - env:
+          IWENCAI_API_KEY: ${{ secrets.IWENCAI_API_KEY }}
+          WISBURG_KEY: ${{ secrets.WISBURG_KEY }}
+        run: python pipeline/cn_bonds.py out/bonds || echo "::warning::cn_bonds failed"
+      - working-directory: out
+        run: |
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add bonds
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "bonds $(date -u +%FT%TZ)"
+          git push origin HEAD:data

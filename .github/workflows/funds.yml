@@ -1,0 +1,58 @@
+name: funds
+on:
+  schedule:
+    - cron: '30 11,17,22 * * *'
+    - cron: '10 14 * * *'
+  workflow_dispatch:
+    inputs:
+      codes:
+        description: Additional fund codes separated by commas
+        required: false
+permissions:
+  contents: write
+concurrency:
+  group: daily-data
+  cancel-in-progress: false
+jobs:
+  funds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: data
+          path: out
+          sparse-checkout: funds
+      # 只读检出外部脚本，不随数据发布
+      - name: 检出外部脚本
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPOSITORY }}
+          ssh-key: ${{ secrets.APP_DEPLOY_KEY }}
+          persist-credentials: false
+          path: app
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /pipeline/
+            /src/
+            /public/*.js
+            /public/funds/companies.json
+            /public/vendor/fund-companies/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node app/pipeline/funds.mjs out/funds
+        env:
+          FUND_BATCH: '100'
+          FUND_CODES: ${{ inputs.codes }}
+          IWENCAI_API_KEY: ${{ secrets.IWENCAI_API_KEY }}
+      - working-directory: out
+        run: |
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add funds
+          git diff --cached --quiet && exit 0
+          git commit -m "funds $(date -u +%FT%TZ)"
+          git push origin HEAD:data
