@@ -60,19 +60,26 @@ jobs:
         run: pip install baostock pypinyin
 
       - name: 抓取数据
+        id: update
         if: github.event.schedule != '30 23 * * 0-4' && !inputs.overseas_only
+        continue-on-error: true
         run: python pipeline/update.py out
         env:
           BUDGET: '1800'   # 逐只回补的时间预算（秒），未完成的留到下次运行
           GITHUB_TOKEN: ${{ github.token }}
 
+      # A 股抓取失败时丢弃写了一半的文件，外盘照常更新
+      - name: 还原未完成的 A 股数据
+        if: steps.update.outcome == 'failure'
+        run: git -C out checkout -- . && git -C out clean -fd
+
       - name: ETF 专区行情与份额
-        if: github.event.schedule != '30 23 * * 0-4' && !inputs.overseas_only
+        if: steps.update.outcome == 'success'
         continue-on-error: true
         run: node app/pipeline/etf-market.mjs out
 
       - name: 全市场变盘扫描
-        if: github.event.schedule != '30 23 * * 0-4' && !inputs.overseas_only
+        if: steps.update.outcome == 'success'
         run: node app/pipeline/scan.mjs out
 
       - name: 外盘指数历史行情
@@ -84,7 +91,7 @@ jobs:
         run: node app/pipeline/overseas.mjs out
 
       - name: 公司资料（A 股一句话简介 + 官网）
-        if: github.event.schedule != '30 23 * * 0-4' && !inputs.overseas_only
+        if: steps.update.outcome == 'success'
         continue-on-error: true
         run: node app/pipeline/company.mjs out
 
@@ -98,3 +105,7 @@ jobs:
           git add -A
           git commit -q -m "data $(jq -r .date meta.json) ($(jq -r .generatedAt meta.json))"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
+
+      - name: 标记 A 股抓取失败
+        if: steps.update.outcome == 'failure'
+        run: exit 1

@@ -66,7 +66,14 @@ def get(url, headers=None, timeout=15, retries=3, raw=False):
 
 
 def getj(url, headers=None, **kw):
-    return json.loads(get(url, headers, **kw))
+    # 限流时会返回 200 和非 JSON 内容，稍后重试
+    for k in range(3):
+        try:
+            return json.loads(get(url, headers, **kw))
+        except json.JSONDecodeError:
+            if k == 2:
+                raise
+            time.sleep(3 * (k + 1))
 
 
 def num(x):
