@@ -1,0 +1,48 @@
+name: qa
+on:
+  schedule:
+    # 北京时间 8:00-23:59 每半小时
+    - cron: '13,43 0-15 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency:
+  group: qa-snapshot
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: pipeline/qa.py
+          sparse-checkout-cone-mode: false
+      - name: 读取上次结果
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/qa"
+          if git ls-remote --exit-code --heads origin qa >/dev/null; then
+            git fetch -q --depth=1 origin refs/heads/qa
+            git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/qa"
+          fi
+      - name: 采集问答
+        id: collect
+        run: python3 pipeline/qa.py "$RUNNER_TEMP/qa"
+      - name: 发布独立快照
+        # 一个市场失败时，另一个市场的结果照常发布，任务仍标记为失败
+        if: ${{ !cancelled() && (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') }}
+        run: |
+          set -euo pipefail
+          export GIT_DIR="$PWD/.git" GIT_WORK_TREE="$RUNNER_TEMP/qa" GIT_INDEX_FILE="$RUNNER_TEMP/qa.index"
+          cd "$GIT_WORK_TREE"
+          git add -A -f --sparse .
+          tree=$(git write-tree)
+          [ -n "$(git ls-tree "$tree")" ] || exit 0
+          if [ "$tree" = "$(git rev-parse -q --verify 'FETCH_HEAD^{tree}' || true)" ]; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          snapshot=$(git commit-tree "$tree" -m "QA $(date -u +%FT%TZ)")
+          git push origin "+$snapshot:refs/heads/qa"

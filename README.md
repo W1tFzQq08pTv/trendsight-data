@@ -7,13 +7,14 @@
 | 分支 | 内容 | 写入方 |
 |---|---|---|
 | `main` | 采集脚本与工作流 | 人工提交 |
-| `data` | 行情、扫描结果、基金、债券、期货、宏观、休市安排、卫星与发射 | 下表中除 news、weather、events、history、history-hk、history-index 外的工作流 |
+| `data` | 行情、扫描结果、基金、债券、期货、宏观、休市安排、卫星与发射 | 下表中除 news、weather、events、qa、history、history-hk、history-index 外的工作流 |
 | `history` | A 股各股上市以来的日线、分红与股本变动，单个提交覆盖 | `history.yml` |
 | `history-hk` | 港股上市以来的日线、派息、拆合股与供股，单个提交覆盖 | `history-hk.yml` |
 | `history-index` | A 股指数自基日以来的日线，单个提交覆盖 | `history-index.yml` |
 | `news` | 最新 `news.json`，单个提交覆盖 | `news.yml` |
 | `weather` | 最新 `weather.json`，单个提交覆盖 | `weather.yml` |
 | `events` | 冲突与灾害事件 `events.json`，单个提交覆盖 | `events.yml` |
+| `qa` | 沪深投资者互动问答，每只股票一个文件，单个提交覆盖 | `qa.yml` |
 
 读取单个文件时，在 GitHub 切换到对应分支，打开文件并选择 **Raw**。例如，最新行情的元数据位于 `data` 分支的 `meta.json`。
 
@@ -34,6 +35,7 @@
 | `news.yml` | `news.py` | `news` 分支 |
 | `weather.yml` | `weather.py` | `weather` 分支 |
 | `events.yml` | `events.mjs` | `events` 分支；来源为维基百科每日时事、UCDP、GDACS、USGS、NASA EONET |
+| `qa.yml` | `qa.py` | `qa` 分支；来源为深交所互动易、上证 e 互动，北京时间 8:00–24:00 每半小时更新 |
 | `flights.yml` | `flights.mjs` | 按需采集全球航班快照，直接推送到指定接口，不写入仓库 |
 | `space-assets.yml` | `space-assets.mjs` | 手动运行，产物供人工审核 |
 
@@ -74,6 +76,16 @@
 | `splits` `rights` | 拆合股（`factor` 为价格倍数）、供股（`ratio` 为每股可供股数） |
 | `distributions` | 分派其他公司股份，因子由 Yahoo 调整价反推 |
 | `adjUnknown` `reused` | 无法计价而未复权的事件；因代码曾属其他公司而剔除的根数 |
+
+## qa 分支
+
+`stock/<代码>.json` 的 `items` 按答复时间从新到旧排列，每只股票最多 60 条、保留一年，不含提问者信息。没有问答的股票没有文件。
+
+| 字段 | 含义 |
+|---|---|
+| `id` | `z` 开头为深市，`h` 开头为沪市 |
+| `q` `a` | 提问、公司答复 |
+| `qt` `at` | 提问、答复时间（秒）。沪市页面只给相对时间，首次回补的近期答复可能有一小时误差 |
 
 ## Actions secrets
 
