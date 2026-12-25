@@ -95,6 +95,11 @@ jobs:
         continue-on-error: true
         run: node app/pipeline/company.mjs out
 
+      # 每次运行都执行：深交所当日份额可能到次日早上才公布
+      - name: 深市 ETF 每日份额
+        continue-on-error: true
+        run: python pipeline/etf_shares.py out
+
       - name: 推送 data 分支
         run: |
           cd out

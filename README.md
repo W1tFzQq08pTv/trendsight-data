@@ -22,7 +22,7 @@
 
 | 工作流 | 脚本 | 产物 |
 |---|---|---|
-| `data.yml` | `update.py`、`index_history.py`，以及外部脚本 `scan`、`overseas`、`etf-market`、`company` | `meta.json`、`market.json`、`scan.json`、`store/` 等 |
+| `data.yml` | `update.py`、`index_history.py`、`etf_shares.py`，以及外部脚本 `scan`、`overseas`、`etf-market`、`company` | `meta.json`、`market.json`、`scan.json`、`store/`、`etf-szse/` 等 |
 | `funds.yml` | 外部脚本 `funds.mjs` | `funds/` |
 | `bonds.yml` | `bonds.py`、`cn_bonds.py` | `bonds/` |
 | `futures.yml` | `futures.py` | `futures/` |
@@ -40,6 +40,10 @@
 | `space-assets.yml` | `space-assets.mjs` | 手动运行，产物供人工审核 |
 
 写 `data` 分支的工作流使用同一个并发组 `daily-data`，避免同时推送。
+
+## etf-szse 目录
+
+`data` 分支的 `etf-szse/<年份>.json.gz` 保存深交所全部 ETF 的每日份额，格式为 `{日期: {代码: 份额（万份）}}`，最早到 2016-12-26。相邻两日相减为当日净申赎份额；份额拆分、合并也会造成跳变，使用时需剔除。
 
 ## history 分支
 
