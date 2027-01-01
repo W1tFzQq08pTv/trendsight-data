@@ -28,12 +28,14 @@ jobs:
             git fetch --depth=1 origin refs/heads/news
             git show FETCH_HEAD:news.json > "$RUNNER_TEMP/news.json"
             cp "$RUNNER_TEMP/news.json" "$RUNNER_TEMP/previous.json"
+            if git show FETCH_HEAD:day.json > "$RUNNER_TEMP/day.json" 2>/dev/null; then cp "$RUNNER_TEMP/day.json" "$RUNNER_TEMP/previous-day.json"; else rm -f "$RUNNER_TEMP/day.json"; fi
           fi
-          python3 pipeline/news.py "$RUNNER_TEMP/news.json"
-          if cmp -s "$RUNNER_TEMP/previous.json" "$RUNNER_TEMP/news.json"; then exit 0; fi
+          python3 pipeline/news.py "$RUNNER_TEMP/news.json" "$RUNNER_TEMP/day.json"
+          if cmp -s "$RUNNER_TEMP/previous.json" "$RUNNER_TEMP/news.json" && cmp -s "$RUNNER_TEMP/previous-day.json" "$RUNNER_TEMP/day.json"; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           blob=$(git hash-object -w "$RUNNER_TEMP/news.json")
-          tree=$(printf '100644 blob %s\tnews.json\n' "$blob" | git mktree)
+          day=$(git hash-object -w "$RUNNER_TEMP/day.json")
+          tree=$(printf '100644 blob %s\tday.json\n100644 blob %s\tnews.json\n' "$day" "$blob" | git mktree)
           snapshot=$(git commit-tree "$tree" -m "News $(date -u +%FT%TZ)")
           git push origin "+$snapshot:refs/heads/news"

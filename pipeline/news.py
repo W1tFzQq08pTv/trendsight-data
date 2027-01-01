@@ -20,30 +20,40 @@ SOURCES = {
 }
 
 SINA = ("股市", "全球")
+# 全天快照：保留 30 小时、带摘要，条数上限比滚动快照宽得多
+DAY_HOURS = 30
+DAY_LIMITS = {"股市": 320, "全球": 240, "时政": 60, "财经": 60, "国际": 80}
+
+
+def text(value, limit=0):
+    line = " ".join(re.sub("<[^>]*>", "", html.unescape(value or "")).split())
+    return line[:limit].strip() if limit else line
 
 
 def parse(category, raw):
     if category in SINA:
         for row in json.loads(raw)["result"]["data"]:
-            yield row.get("title"), row.get("url"), row.get("ctime")
+            yield row.get("title"), row.get("url"), row.get("ctime"), row.get("intro")
     else:
         for item in ET.fromstring(raw).findall("./channel/item"):
             try:
                 dt = parsedate_to_datetime(item.findtext("pubDate"))
                 if dt.tzinfo:
-                    yield item.findtext("title"), item.findtext("link"), dt.timestamp()
+                    yield item.findtext("title"), item.findtext("link"), dt.timestamp(), item.findtext("description")
             except (ValueError, TypeError, OverflowError):
                 continue
 
 
-def fetch(category):
+def fetch(job):
+    category, page = job
     source, url, _ = SOURCES[category]
+    url = re.sub(r"page=1$", f"page={page}", url)
     for attempt in range(3):
         try:
             with urlopen(Request(url, headers={"User-Agent": "NewsFeedCollector/1.0"}), timeout=12) as response:
                 rows = list(parse(category, response.read(4000000)))
             if rows:
-                return [dict(category=category, source=source, title=t, url=u, ts=ts) for t, u, ts in rows]
+                return [dict(category=category, source=source, title=t, url=u, ts=ts, summary=s) for t, u, ts, s in rows]
         except Exception as error:
             print(category, error, file=sys.stderr)
         if attempt < 2:
@@ -51,7 +61,8 @@ def fetch(category):
     return []
 
 
-def select(rows, now):
+def select(rows, now, limits=None, hours=48, summary=False):
+    limits = limits or {k: v[2] for k, v in SOURCES.items()}
     clean = []
     for row in rows:
         try:
@@ -62,17 +73,18 @@ def select(rows, now):
             allowed = "finance.sina.com.cn" if category in SINA else "www.chinanews.com.cn"
             if link.netloc != allowed or link.scheme not in ("http", "https") or not link.path:
                 continue
-            title = " ".join(re.sub("<[^>]*>", "", html.unescape(row["title"])).split())
-            if not title or not now - 48 * 3600 <= ts <= now + 60:
+            title = text(row["title"])
+            if not title or not now - hours * 3600 <= ts <= now + 60:
                 continue
             clean.append(dict(category=category, source=source, title=title,
-                              url=link._replace(scheme="https").geturl(), ts=ts))
+                              url=link._replace(scheme="https").geturl(), ts=ts,
+                              **({"summary": text(row.get("summary"), 120)} if summary else {})))
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
     seen, counts, result = set(), dict.fromkeys(SOURCES, 0), []
     for row in sorted(clean, key=lambda x: -x["ts"]):
         category = row["category"]
-        if counts[category] >= SOURCES[category][2] or seen.intersection((row["title"], row["url"])):
+        if counts[category] >= limits[category] or seen.intersection((row["title"], row["url"])):
             continue
         counts[category] += 1
         seen.update((row["title"], row["url"]))
@@ -80,18 +92,34 @@ def select(rows, now):
     return result
 
 
-def main(path):
-    old = json.loads(path.read_text(encoding="utf8"))["items"] if path.exists() else []
+def load(path):
+    return json.loads(path.read_text(encoding="utf8"))["items"] if path and path.exists() else []
+
+
+def save(path, items, now):
+    path.write_text(json.dumps({"generatedAt": now, "items": items}, ensure_ascii=False), encoding="utf8")
+
+
+def main(path, day=None):
+    old, whole = load(path), load(day)
+    # 全天快照还没有内容时多取几页，补上之前的新闻
+    pages = range(1, 2 if whole or not day else 6)
+    jobs = [(c, p) for c in SOURCES for p in (pages if c in SINA else [1])]
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(SOURCES)) as pool:
-        rows = [row for group in pool.map(fetch, SOURCES) for row in group]
+        rows = [row for group in pool.map(fetch, jobs) for row in group]
     now = int(time.time())
     if not select(rows, now):
         raise SystemExit("No fresh headlines, keeping previous snapshot")
     items = select(rows + old, now)
     print({k: sum(x["category"] == k for x in items) for k in SOURCES})
     if items != old:
-        path.write_text(json.dumps({"generatedAt": now, "items": items}, ensure_ascii=False), encoding="utf8")
+        save(path, items, now)
+    if day:
+        full = select(whole + rows, now, DAY_LIMITS, DAY_HOURS, True)
+        print("day", {k: sum(x["category"] == k for x in full) for k in SOURCES})
+        if full != whole:
+            save(day, full, now)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(*map(Path, sys.argv[1:3]))

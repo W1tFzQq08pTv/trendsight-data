@@ -1,5 +1,5 @@
 import unittest
-from pipeline.news import select, parse
+from pipeline.news import DAY_HOURS, DAY_LIMITS, select, parse
 
 
 class NewsTests(unittest.TestCase):
@@ -20,6 +20,17 @@ class NewsTests(unittest.TestCase):
         row = dict(category="全球", ts=now, title="G", url="http://finance.sina.com.cn/stock/usstock/g")
         rows = select([row, dict(row, title="X", url="https://www.chinanews.com.cn/x")], now)
         self.assertEqual([(r["title"], r["url"]) for r in rows], [("G", "https://finance.sina.com.cn/stock/usstock/g")])
+
+
+    def test_day(self):
+        now = 200000
+        rows = [dict(category="股市", ts=now - i, title=f"T{i}", url=f"https://finance.sina.com.cn/{i}", summary=" <b>摘要</b> " * 60) for i in range(30)]
+        self.assertEqual(len(select(rows, now)), 12)
+        self.assertNotIn("summary", select(rows, now)[0])
+        day = select(rows + [dict(rows[0], title="old", url="https://finance.sina.com.cn/x", ts=now - 31 * 3600)], now, DAY_LIMITS, DAY_HOURS, True)
+        self.assertEqual(len(day), 30)
+        self.assertEqual(len(day[0]["summary"]), 119)
+        self.assertEqual(select(day, now, DAY_LIMITS, DAY_HOURS, True), day)
 
 
 if __name__ == "__main__":
